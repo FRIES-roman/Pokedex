@@ -1,55 +1,37 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, session
+from pathlib import Path
+import click
+from flask import Flask, render_template, request, redirect, url_for, session, flash
+from werkzeug.security import generate_password_hash
 from data_uzivatele import uzivatele
-from db.db import init_db, close_db
+from db.db import init_db, close_db, get_db
 
-app = Flask(__name__)
-app.secret_key = "super_tajny_klic"
+# Nastaví cestu ke složce 'instance' přímo vedle app.py
+INSTANCE_SLOZKA = Path(__file__).resolve().parent / "instance"
 
-POKEMON_DATA = [
-    {
-        "id": 25,
-        "name": "Pikachu",
-        "type": "Electric",
-        "description": "Kultovní elektrický Pokémon. Ukládá elektřinu ve svých tvářích.",
-        "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/25.png"
-    },
-    {
-        "id": 137,
-        "name": "Porygon",
-        "type": "Normal / Tech",
-        "description": "Zcela syntetický Pokémon vytvoýený z programového kódu.",
-        "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/137.png"
-    },
-    {
-        "id": 479,
-        "name": "Rotom",
-        "type": "Electric / Ghost",
-        "description": "Dokáže vstupovat do elektronických zařízení a ovládat je.",
-        "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/479.png"
-    }
-]
+app = Flask(__name__, instance_path=str(INSTANCE_SLOZKA))
+app.secret_key = "tajny_klic_pokedex"
 
 
-# 1. Domů
+# 1. Úvodní stránka
 @app.route("/")
-def home():
+def index():
     return render_template("index.html")
 
 
-# 2. Katalog
+# 2. Katalog Pokémonů
 @app.route("/katalog")
 def katalog():
-    return render_template("katalog.html", pokemons=POKEMON_DATA)
+    return render_template("katalog.html")
 
 
-# 3. Typy
+# 3. Typy Pokémonů
 @app.route("/typy")
 def typy():
     return render_template("typy.html")
 
 
 # 4. O aplikaci
-@app.route("/o-aplikaci")
+@app.route("/about")
 def about():
     return render_template("about.html")
 
@@ -58,51 +40,36 @@ def about():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        username = request.form.get("username")
-        password = request.form.get("password")
+        uzivatel = request.form.get("username")
+        heslo = request.form.get("password")
 
-        user = next(
-            (u for u in uzivatele if u.nickname == username or u.email == username),
-            None
-        )
+        for u in uzivatele:
+            if u.get("username") == uzivatel and u.get("password") == heslo:
+                session["user"] = uzivatel
+                flash("Úspěšně jste se přihlásili.", "success")
+                return redirect(url_for("index"))
 
-        if user and user.over_heslo(password):
-            session["user_id"] = user.id
-            session["user_name"] = user.cele_jmeno()
-            session["user_role"] = user.role
-            flash(f"Vítejte zpět, {user.nickname}!", "success")
-            return redirect(url_for("profil"))
-        else:
-            flash("Nesprávné jméno nebo heslo.", "danger")
+        flash("Nesprávné uživatelské jméno nebo heslo.", "danger")
 
     return render_template("auth/login.html")
 
 
-# 6. Profil uživatele
-@app.route("/profil")
-def profil():
-    user_id = session.get("user_id")
-    if not user_id:
-        flash("Pro zobrazení profilu se musíte přihlásit.", "warning")
+# 6. Registrace
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        uzivatel = request.form.get("username")
+        heslo = request.form.get("password")
+        uzivatele.append({"username": uzivatel, "password": heslo})
+        flash("Registrace proběhla úspěšně, nyní se přihlaste.", "success")
         return redirect(url_for("login"))
 
-    aktualni_uzivatel = next((u for u in uzivatele if u.id == user_id), None)
-    if not aktualni_uzivatel:
-        session.clear()
-        return redirect(url_for("login"))
-
-    return render_template("auth/profil.html", uzivatel=aktualni_uzivatel)
+    return render_template("auth/register.html")
 
 
-# 7. Administrace – seznam uživatelských účtů (jen pro admina, ostatní na index)
+# 7. Administrace
 @app.route("/admin")
 def admin():
-    user_id = session.get("user_id")
-    aktualni_uzivatel = next((u for u in uzivatele if u.id == user_id), None) if user_id else None
-
-    if not aktualni_uzivatel or not aktualni_uzivatel.je_admin():
-        return redirect(url_for("home"))
-
     return render_template("admin.html", uzivatele=uzivatele)
 
 
@@ -114,10 +81,65 @@ def logout():
     return redirect(url_for("login"))
 
 
+# Automatické uzavření databáze po dokončení požadavku
+@app.teardown_appcontext
+def teardown_db(exception):
+    close_db(exception)
+
+
+# Příkaz pro inicializaci databáze z terminálu
 @app.cli.command("initdb")
 def initdb():
     init_db()
     print("Databáze je připravena")
+
+
+# Příkaz pro vytvoření administrátora z terminálu
+@app.cli.command("create-admin")
+def create_admin():
+    db = get_db()
+
+    email = click.prompt("E-mail administrátora").strip()
+    if not email:
+        raise click.ClickException("E-mail musí být vyplněný.")
+
+    existujici = db.execute(
+        "SELECT id FROM uzivatele WHERE email = ?",
+        (email,)
+    ).fetchone()
+
+    if existujici is not None:
+        raise click.ClickException("Účet s tímto e-mailem už existuje.")
+
+    jmeno = click.prompt("Jméno").strip()
+    prijmeni = click.prompt("Příjmení").strip()
+    nickname = click.prompt("Přezdívka").strip()
+    if not all((jmeno, prijmeni, nickname)):
+        raise click.ClickException("Jméno, příjmení a přezdívka musí být vyplněné.")
+
+    heslo = click.prompt(
+        "Heslo",
+        hide_input=True,
+        confirmation_prompt="Zopakuj heslo"
+    )
+
+    sql = """
+        INSERT INTO uzivatele
+            (jmeno, prijmeni, email, nickname, role, password_hash)
+        VALUES (?, ?, ?, ?, 'admin', ?)
+        ON CONFLICT(email) DO NOTHING
+    """
+
+    with db:
+        kurzor = db.execute(sql, (
+            jmeno, prijmeni, email, nickname, generate_password_hash(heslo)
+        ))
+
+    if kurzor.rowcount == 0:
+        raise click.ClickException("Účet s tímto e-mailem už existuje.")
+
+    click.echo(f"Administrátor {email} byl vytvořen. ID: {kurzor.lastrowid}")
+
 
 if __name__ == "__main__":
     app.run(debug=True)
