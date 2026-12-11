@@ -1,5 +1,6 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from data_uzivatele import uzivatele
+from db.db import init_db, close_db
 
 app = Flask(__name__)
 app.secret_key = "super_tajny_klic"
@@ -112,6 +113,11 @@ def logout():
     flash("Byli jste odhlášeni.", "info")
     return redirect(url_for("login"))
 
+
+@app.cli.command("initdb")
+def initdb():
+    init_db()
+    print("Databáze je připravena")
 
 if __name__ == "__main__":
     app.run(debug=True)
