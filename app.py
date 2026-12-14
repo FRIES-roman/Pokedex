@@ -3,6 +3,7 @@ import click
 from flask import Flask, render_template, request, redirect, url_for, session, flash
 from werkzeug.security import generate_password_hash
 from data_uzivatele import uzivatele
+from models.user import User
 from db.db import init_db, close_db, get_db
 
 # Nastaví cestu ke složce 'instance' přímo vedle app.py
@@ -21,7 +22,15 @@ def index():
 # 2. Katalog Pokémonů
 @app.route("/katalog")
 def katalog():
-    return render_template("katalog.html")
+    pokemons = [
+        {"name": "Pikachu", "type": "Electric", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png", "description": "Znaková Pokémon, který uvolňuje elektrické náboje."},
+        {"name": "Charmander", "type": "Fire", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/4.png", "description": "Ohnivý ještěrčí Pokémon s plamenem na ocasu."},
+        {"name": "Squirtle", "type": "Water", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/7.png", "description": "Vodní želvovitý Pokémon, který stříká proud vody."},
+        {"name": "Bulbasaur", "type": "Grass", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/1.png", "description": "Travní Pokémon s cibulí na zádech."},
+        {"name": "Eevee", "type": "Normal", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/133.png", "description": "Adaptabilní Pokémon s mnoha možnostmi evoluce."},
+        {"name": "Mewtwo", "type": "Psychic", "image": "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/150.png", "description": "Mocný psychický Pokémon vytvořený geneticky."},
+    ]
+    return render_template("katalog.html", pokemons=pokemons)
 
 
 # 3. Typy Pokémonů
@@ -44,8 +53,11 @@ def login():
         heslo = request.form.get("password")
 
         for u in uzivatele:
-            if u.get("username") == uzivatel and u.get("password") == heslo:
-                session["user"] = uzivatel
+            # Přihlásit se lze e-mailem nebo přezdívkou
+            if (u.email == uzivatel or u.nickname == uzivatel) and u.over_heslo(heslo):
+                session["user_id"] = u.id
+                session["user_name"] = u.nickname
+                session["user_role"] = u.role
                 flash("Úspěšně jste se přihlásili.", "success")
                 return redirect(url_for("index"))
 
@@ -58,9 +70,27 @@ def login():
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        uzivatel = request.form.get("username")
+        jmeno = request.form.get("jmeno", "").strip()
+        prijmeni = request.form.get("prijmeni", "").strip()
+        email = request.form.get("email", "").strip()
+        nickname = request.form.get("nickname", "").strip()
         heslo = request.form.get("password")
-        uzivatele.append({"username": uzivatel, "password": heslo})
+
+        if not all((jmeno, prijmeni, email, nickname, heslo)):
+            flash("Všechna pole jsou povinná.", "danger")
+            return render_template("auth/register.html")
+
+        # Kontrola duplicity e-mailu
+        if any(u.email == email for u in uzivatele):
+            flash("Účet s tímto e-mailem už existuje.", "danger")
+            return render_template("auth/register.html")
+
+        nove_id = max((u.id for u in uzivatele), default=0) + 1
+        novy_uzivatel = User(
+            nove_id, jmeno, prijmeni, email, nickname,
+            generate_password_hash(heslo)
+        )
+        uzivatele.append(novy_uzivatel)
         flash("Registrace proběhla úspěšně, nyní se přihlaste.", "success")
         return redirect(url_for("login"))
 

@@ -29,4 +29,4 @@ class AuthService:
         return None
 
     def over_heslo(self, heslo):
-            return check_password_hash(self.password, heslo)
+            return check_password_hash(self.heslo, heslo)
